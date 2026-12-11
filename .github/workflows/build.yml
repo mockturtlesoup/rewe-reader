@@ -81,7 +81,7 @@ jobs:
           path: out/*.apk
 
       - name: Publish release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.SIGNED == 'true'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.SIGNED == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
