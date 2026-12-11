@@ -200,6 +200,12 @@ class Paginator(
                         val srcTop = layout.getLineTop(line)
                         var last = line - 1
                         while (last + 1 < n && layout.getLineBottom(last + 1) - srcTop <= pageH - cursor + 0.5f) last++
+                        // Keep headings with the text that follows them.
+                        if (last + 1 < n) {
+                            var k = last
+                            while (k >= line && isHeadingOrGapLine(sl, k)) k--
+                            if (k < last && (k >= line || cursor > 0f)) last = k
+                        }
                         if (last < line) {
                             if (cursor == 0f) last = line else { newPage(); continue }
                         }
@@ -226,6 +232,13 @@ class Paginator(
         newPage()
         if (pages.isEmpty()) pages += Page(emptyList(), 0, chapter.length)
         return pages
+    }
+
+    private fun isHeadingOrGapLine(sl: TextSegmentLayout, line: Int): Boolean {
+        if (isGapLine(sl, line)) return true
+        val start = sl.layout.getLineStart(line)
+        val para = sl.segment.paragraphs.firstOrNull { start >= it.start && start <= it.end } ?: return false
+        return para.kind == ParaKind.H1 || para.kind == ParaKind.H2 || para.kind == ParaKind.H3 || para.kind == ParaKind.H4
     }
 
     private fun isGapLine(sl: TextSegmentLayout, line: Int): Boolean {

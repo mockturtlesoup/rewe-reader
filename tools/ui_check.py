@@ -110,11 +110,13 @@ def run_pass(label, eink):
     tap(w * 0.92, h * 0.5)
     tap(w * 0.92, h * 0.5, pause=3)
     shot(f"{label}-reader-page3")
-    # Tap a word in the upper text area.
-    tap(w * 0.3, h * 0.3, pause=3)
+    # Tap a word: the middle of a text line in the right third, so a miss turns forward, not back.
+    tap(w * 0.75, h * 0.35, pause=3)
     shot(f"{label}-word-popup")
-    tap(w * 0.5, h * 0.98)  # close popup
-    tap(w * 0.5, h * 0.98, pause=3)  # centre zone, footer: controls
+    tap(w * 0.5, h * 0.985)  # closes the popup if one is open
+    shot(f"{label}-after-close")
+    if find_text("Table of Contents") is None:
+        tap(w * 0.5, h * 0.985, pause=3)  # centre zone, footer: controls
     shot(f"{label}-controls")
     toc = find_text("Table of Contents")
     print("toc at", toc)
