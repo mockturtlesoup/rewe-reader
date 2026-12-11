@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- REWE reader launcher icon, monochrome (themed icons, Android 13+) layer. 108dp canvas, art inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.86" android:scaleY="0.86" android:translateX="7.56" android:translateY="7.56">
+        <path
+            android:pathData="M27,38 L33,38 L37,47"
+            android:strokeColor="#000000"
+            android:strokeWidth="4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M37,47 Q46,44 55,49 Q64,44 76,47 L74,70 Q65,67 55,71 Q46,67 38,70 Z"
+            android:strokeColor="#000000"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M55,49 L55,71"
+            android:strokeColor="#000000"
+            android:strokeWidth="2.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M42,54 Q46,52.5 51,55 M42,59 Q46,57.5 51,60 M42,64 Q45,63 49,64.5 M59,55 Q64,52.5 70,54 M59,60 Q64,57.5 70,59 M59,65 Q63,63 67,64"
+            android:strokeColor="#000000"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M40,72 L42,76 L72,76"
+            android:strokeColor="#000000"
+            android:strokeWidth="3"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M42.4,81 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0 Z M64.4,81 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0 Z"
+            android:fillColor="#000000" />
+    </group>
+</vector>
