@@ -1,0 +1,22 @@
+name: Web demo data
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['tools/demo_export.py', '.github/workflows/demo-data.yml']
+  workflow_dispatch:
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: tools/cache
+          key: dict-sources-v1
+          restore-keys: dict-sources-v1-
+      - run: python3 tools/build_dictionary.py
+      - name: Sample book (Kafka, Die Verwandlung, Project Gutenberg)
+        run: curl -fsSL -o book.txt "https://www.gutenberg.org/cache/epub/22367/pg22367.txt" || curl -fsSL -o book.txt "https://www.gutenberg.org/ebooks/22367.txt.utf-8"
+      - run: python3 tools/demo_export.py book.txt app/src/main/assets/dict demo.json
