@@ -121,8 +121,25 @@ PARENS = re.compile(r"\s*\([^)]*\)")
 SPACES = re.compile(r"\s+")
 
 
+OBJECTS = re.compile(r"(?<![\w])(sth|sb|etw|jdn|jdm|jds|so|sg)\.(?![\w])", re.I)
+ORTH_PREFIX = re.compile(r"^((etw|jdn|jdm|jds|sth|sb)\.\s+|sich\s+|\(sich\)\s+|to\s+)+", re.I)
+
+
+def clean_headword(h):
+    """'etw. sagen' -> 'sagen', 'sich freuen' -> 'freuen', 'say sth.' -> 'say'."""
+    h = BRACKETS.sub("", h)
+    h = ORTH_PREFIX.sub("", h.strip())
+    h = OBJECTS.sub("", h)
+    return SPACES.sub(" ", h).strip(" ;,")
+
+
+TRAILING_PREP = re.compile(r"(\s+(to|for|with|from|of|at|on|in|about|zu|mit|von|an|auf|für))+\s*$", re.I)
+
+
 def clean_translation(t):
     t = BRACKETS.sub("", t)
+    if OBJECTS.search(t):
+        t = TRAILING_PREP.sub("", SPACES.sub(" ", OBJECTS.sub("", t)).strip())
     without = PARENS.sub("", t).strip()
     if without:
         t = without
@@ -175,7 +192,7 @@ def parse_tei(fobj):
 
 ARTICLE = {"m": "der", "masc": "der", "f": "die", "fem": "die", "n": "das", "neut": "das", "neuter": "das"}
 WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.U)
-PLACEHOLDER = re.compile(r"\b(sth|sb|jdn|jdm|jds|etw|so|sg)\.", re.I)
+PLACEHOLDER = re.compile(r"(\b(sth|sb|jdn|jdm|jds|etw)\.|\bone's\b|\boneself\b)", re.I)
 
 
 def tokens(text):
@@ -214,7 +231,8 @@ def build(name, source_ranks, target_ranks, keep, add_article, tei_path=None):
     for orths, trans, examples in parse_tei(open_tei(name, tei_path)):
         count += 1
         for orth in orths[:1]:  # the entry's headword; other orths are inflected forms
-            if " " in orth or len(orth) > 40 or not keep(orth):
+            orth = clean_headword(orth)
+            if not orth or " " in orth or len(orth) > 40 or not keep(orth):
                 continue
             support_text[orth].extend(examples)
             seen = set()
@@ -226,8 +244,8 @@ def build(name, source_ranks, target_ranks, keep, add_article, tei_path=None):
                     art = ARTICLE.get(gen.lower().strip("."))
                     if art and not t.lower().startswith(("der ", "die ", "das ")) and t[:1].isupper() and " " not in t:
                         t = f"{art} {t}"
-                key = t.lower()
-                if key in seen:
+                key = " ".join(x for x in tokens(t) if x not in ("der", "die", "das"))
+                if not key or key in seen:
                     continue
                 seen.add(key)
                 cur = pool[orth].get(key)
