@@ -110,8 +110,8 @@ def run_pass(label, eink):
     tap(w * 0.92, h * 0.5)
     tap(w * 0.92, h * 0.5, pause=3)
     shot(f"{label}-reader-page3")
-    # Tap a word: the middle of a text line in the right third, so a miss turns forward, not back.
-    tap(w * 0.75, h * 0.35, pause=3)
+    # Tap a word in the middle of the text (a miss shows the controls instead).
+    tap(w * 0.5, h * 0.6, pause=3)
     shot(f"{label}-word-popup")
     tap(w * 0.5, h * 0.985)  # closes the popup if one is open
     shot(f"{label}-after-close")
