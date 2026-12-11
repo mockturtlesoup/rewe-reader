@@ -260,10 +260,6 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
         }
     }
 
-    fun requestRefresh() {
-        if (ReaderApp.isEink(app.settings.state.value)) refreshRequests++
-    }
-
     /** Jumps to a position and offers a way back. */
     fun goTo(ch: Int, offset: Int, remember: Boolean = true) {
         viewModelScope.launch {
@@ -279,7 +275,6 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
                 controls = false
                 panel = Panel.NONE
                 savePosition()
-                requestRefresh()
             }
         }
     }
@@ -420,10 +415,7 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
 
     fun closePopup() {
         popupJob?.cancel()
-        if (popup != null) {
-            popup = null
-            requestRefresh()
-        }
+        popup = null
     }
 
     // ---- Search ----
