@@ -143,7 +143,7 @@ fun ReaderScreen(bookId: String, onClose: () -> Unit, setKeyHandler: (KeyHandler
     BackHandler {
         when {
             vm.popup != null -> vm.closePopup()
-            vm.panel != Panel.NONE -> { vm.panel = Panel.NONE; vm.requestRefresh() }
+            vm.panel != Panel.NONE -> { vm.panel = Panel.NONE }
             vm.controls -> vm.controls = false
             else -> onClose()
         }
@@ -210,7 +210,7 @@ fun ReaderScreen(bookId: String, onClose: () -> Unit, setKeyHandler: (KeyHandler
                                 pos.y < heightPx * 0.1f -> vm.toggleBookmark()
                                 pos.x < widthPx / 3f -> vm.previous()
                                 pos.x > widthPx * 2f / 3f -> vm.next()
-                                else -> { vm.controls = !vm.controls; if (!vm.controls) vm.requestRefresh() }
+                                else -> vm.controls = !vm.controls
                             }
                         },
                         onLongPress = { pos ->
@@ -274,13 +274,14 @@ fun ReaderScreen(bookId: String, onClose: () -> Unit, setKeyHandler: (KeyHandler
 
         when (vm.panel) {
             Panel.NONE -> Unit
-            Panel.APPEARANCE -> AppearancePanel(vm, app, onDismiss = { vm.panel = Panel.NONE; vm.requestRefresh() })
-            Panel.TOC -> TocPanel(vm, onDismiss = { vm.panel = Panel.NONE; vm.requestRefresh() })
-            Panel.BOOKMARKS -> BookmarksPanel(vm, entry?.bookmarks.orEmpty(), onDismiss = { vm.panel = Panel.NONE; vm.requestRefresh() })
-            Panel.SEARCH -> SearchPanel(vm, onDismiss = { vm.panel = Panel.NONE; vm.requestRefresh() })
+            Panel.APPEARANCE -> AppearancePanel(vm, app, onDismiss = { vm.panel = Panel.NONE })
+            Panel.TOC -> TocPanel(vm, onDismiss = { vm.panel = Panel.NONE })
+            Panel.BOOKMARKS -> BookmarksPanel(vm, entry?.bookmarks.orEmpty(), onDismiss = { vm.panel = Panel.NONE })
+            Panel.SEARCH -> SearchPanel(vm, onDismiss = { vm.panel = Panel.NONE })
         }
 
-        // Full e-ink refresh: one black frame clears ghosting.
+        // Full e-ink refresh every N page turns: one blank frame in the page colour, then the page
+        // redraws in full, which clears ghosting. Popups, panels and controls never trigger it.
         var flash by remember { mutableStateOf(false) }
         LaunchedEffect(vm.refreshRequests) {
             if (vm.refreshRequests > 0 && eink) {
@@ -289,7 +290,7 @@ fun ReaderScreen(bookId: String, onClose: () -> Unit, setKeyHandler: (KeyHandler
                 flash = false
             }
         }
-        if (flash) Box(Modifier.fillMaxSize().background(Color.Black))
+        if (flash) Box(Modifier.fillMaxSize().background(colors.background))
     }
 }
 
