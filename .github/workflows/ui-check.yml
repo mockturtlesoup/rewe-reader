@@ -1,0 +1,43 @@
+name: UI check (emulator)
+
+on:
+  pull_request:
+    paths: ['app/**', 'core/**', 'tools/ui_check.py', '.github/workflows/ui-check.yml']
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/cache@v4
+        with:
+          path: tools/cache
+          key: dict-sources-v1
+          restore-keys: dict-sources-v1-
+      - run: python3 tools/build_dictionary.py
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build a debuggable release APK with x86_64 code
+        run: ./gradlew --no-configuration-cache :app:assembleRelease -PwithX86 -PuiTest
+      - name: Test book (Kafka, Die Verwandlung, Project Gutenberg)
+        run: |
+          curl -fsSL -o book.epub "https://www.gutenberg.org/ebooks/22367.epub3.images" || curl -fsSL -o book.epub "https://www.gutenberg.org/cache/epub/22367/pg22367-images-3.epub"
+          ls -la book.epub
+          pip install pillow
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: python3 tools/ui_check.py app/build/outputs/apk/release/app-release.apk book.epub

@@ -121,8 +121,25 @@ PARENS = re.compile(r"\s*\([^)]*\)")
 SPACES = re.compile(r"\s+")
 
 
+OBJECTS = re.compile(r"(?<![\w])(sth|sb|etw|jdn|jdm|jds|so|sg)\.(?![\w])", re.I)
+ORTH_PREFIX = re.compile(r"^((etw|jdn|jdm|jds|sth|sb)\.\s+|sich\s+|\(sich\)\s+|to\s+)+", re.I)
+
+
+def clean_headword(h):
+    """'etw. sagen' -> 'sagen', 'sich freuen' -> 'freuen', 'say sth.' -> 'say'."""
+    h = BRACKETS.sub("", h)
+    h = ORTH_PREFIX.sub("", h.strip())
+    h = OBJECTS.sub("", h)
+    return SPACES.sub(" ", h).strip(" ;,")
+
+
+TRAILING_PREP = re.compile(r"(\s+(to|for|with|from|of|at|on|in|about|zu|mit|von|an|auf|für))+\s*$", re.I)
+
+
 def clean_translation(t):
     t = BRACKETS.sub("", t)
+    if OBJECTS.search(t):
+        t = TRAILING_PREP.sub("", SPACES.sub(" ", OBJECTS.sub("", t)).strip())
     without = PARENS.sub("", t).strip()
     if without:
         t = without
@@ -130,111 +147,134 @@ def clean_translation(t):
     return t
 
 
+DUMP_WORDS = set()
+
+
 def parse_tei(fobj):
-    """Yields (headwords, pos, [(translation, gender), ...]) per entry, in sense order."""
+    """Yields (headwords, [(translation, gender)], [example translations]) per entry.
+
+    Direct translations are <cit type="trans"> children of a <sense>. Example sentences are
+    <cit type="example"> with their own nested translation; those are only used for ranking.
+    """
     for _, el in ET.iterparse(fobj, events=("end",)):
         if local(el.tag) != "entry":
             continue
-        orths = []
-        pos = ""
-        for child in el.iter():
-            name = local(child.tag)
-            if name == "orth" and child.text:
-                orths.append(child.text.strip())
-        # Entry-level part of speech (not the ones inside translations).
-        for gg in el:
-            if local(gg.tag) == "gramGrp":
-                p = gg.find(".//{*}pos")
-                if p is None:
-                    p = next((c for c in gg.iter() if local(c.tag) == "pos"), None)
-                if p is not None and p.text:
-                    pos = p.text.strip()
-        if not pos:
-            for form in el:
-                if local(form.tag) == "form":
-                    for c in form.iter():
-                        if local(c.tag) == "pos" and c.text:
-                            pos = c.text.strip()
+        orths = [c.text.strip() for c in el.iter() if local(c.tag) == "orth" and c.text]
         trans = []
-        for cit in el.iter():
-            if local(cit.tag) != "cit" or cit.get("type") not in ("trans", "translation", None):
+        examples = []
+        for sense in el.iter():
+            if local(sense.tag) != "sense":
                 continue
-            if cit.get("type") is None:
-                continue
-            quote = next((c for c in cit if local(c.tag) == "quote"), None)
-            if quote is None:
-                continue
-            q = text_of(quote)
-            gen = ""
-            for c in cit.iter():
-                if local(c.tag) == "gen" and c.text:
-                    gen = c.text.strip()
-                    break
-            if q:
-                trans.append((q, gen))
+            for cit in sense:
+                if local(cit.tag) != "cit":
+                    continue
+                kind = cit.get("type")
+                if kind == "trans":
+                    quote = next((c for c in cit if local(c.tag) == "quote"), None)
+                    if quote is None:
+                        continue
+                    q = text_of(quote)
+                    gen = next((c.text.strip() for c in cit.iter() if local(c.tag) == "gen" and c.text), "")
+                    if q:
+                        trans.append((q, gen))
+                elif kind == "example":
+                    for sub in cit.iter():
+                        if sub is not cit and local(sub.tag) == "cit" and sub.get("type") == "trans":
+                            for qq in sub:
+                                if local(qq.tag) == "quote":
+                                    examples.append(text_of(qq))
+        if DUMP_WORDS and DUMP_WORDS.intersection(orths):
+            print("DUMP", orths, trans, examples[:6], file=sys.stderr)
         el.clear()
         if orths and trans:
-            yield orths, pos, trans
+            yield orths, trans, examples
 
 
 ARTICLE = {"m": "der", "masc": "der", "f": "die", "fem": "die", "n": "das", "neut": "das", "neuter": "das"}
-LEADING = re.compile(r"^(to|the|a|an|sich)\s+", re.I)
 WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.U)
+PLACEHOLDER = re.compile(r"(\b(sth|sb|jdn|jdm|jds|etw)\.|\bone's\b|\boneself\b)", re.I)
 
 
-def score(translation, index, pos, target_ranks):
-    core = LEADING.sub("", translation)
-    tokens = [t.lower() for t in WORD.findall(core)]
-    if not tokens:
+def tokens(text):
+    return [t.lower() for t in WORD.findall(text)]
+
+
+def usable(t):
+    """Translations fit for the popup: short words or phrases, not sentences or grammar notes."""
+    if PLACEHOLDER.search(t) or "/" in t or "..." in t or "…" in t:
+        return False
+    if t.endswith(("?", "!", ".")) or len(tokens(t)) > 3:
+        return False
+    return True
+
+
+def score(t, support, entries, featured, first, target_ranks):
+    toks = tokens(t)
+    if not toks:
         return 99.0
-    ranks = [target_ranks.get(t, TOP_N * 2) for t in tokens if t not in ("sb", "sth", "jdn", "jdm", "etw", "jds")]
-    if not ranks:
-        ranks = [TOP_N]
-    s = math.log(sorted(ranks)[len(ranks) // 2] + 10)
-    s += 0.9 * (len(tokens) - 1)
-    s += 0.15 * min(index, 20)
-    p = pos.lower()
-    is_verb_form = translation.lower().startswith("to ")
-    if p.startswith("v"):
-        if not is_verb_form:
-            s += 2.5
-    elif p.startswith("n") or p.startswith("adj") or p.startswith("adv"):
-        if is_verb_form:
-            s += 2.0
-    if len(translation) > 30:
-        s += 1.5
+    ranks = [target_ranks.get(x, TOP_N * 2) for x in toks if x not in ("der", "die", "das", "the", "a", "an", "to")]
+    rank = max(ranks) if ranks else TOP_N
+    s = 0.4 * math.log(rank + 10)      # common words first
+    s -= 1.0 * min(support, 6)         # used in the entries' example sentences
+    s -= 1.5 * (entries - 1)           # listed in several entries
+    s -= 0.8 if featured else 0.0      # from an entry with examples (a main sense)
+    s -= 0.3 if first else 0.0         # first translation of its entry
+    s += 1.2 * (len(toks) - 1)         # prefer single words
     return s
 
 
 def build(name, source_ranks, target_ranks, keep, add_article, tei_path=None):
-    pool = defaultdict(list)  # headword -> [(translation, index, pos)]
+    # headword -> translation key -> [display text, entries containing it]
+    pool = defaultdict(dict)
+    support_text = defaultdict(list)  # headword -> example translations from all its entries
     count = 0
-    for orths, pos, trans in parse_tei(open_tei(name, tei_path)):
+    for orths, trans, examples in parse_tei(open_tei(name, tei_path)):
         count += 1
-        for orth in orths:
-            if " " in orth or len(orth) > 40:
+        for orth in orths[:1]:  # the entry's headword; other orths are inflected forms
+            orth = clean_headword(orth)
+            if not orth or " " in orth or len(orth) > 40 or not keep(orth):
                 continue
-            if not keep(orth):
-                continue
+            support_text[orth].extend(examples)
+            seen = set()
             for i, (t, gen) in enumerate(trans):
                 t = clean_translation(t)
                 if not t or len(t) > 60:
                     continue
                 if add_article and gen:
                     art = ARTICLE.get(gen.lower().strip("."))
-                    if art and not t.lower().startswith(("der ", "die ", "das ")) and t[:1].isupper():
+                    if art and not t.lower().startswith(("der ", "die ", "das ")) and t[:1].isupper() and " " not in t:
                         t = f"{art} {t}"
-                pool[orth].append((t, i, pos))
+                key = " ".join(x for x in tokens(t) if x not in ("der", "die", "das"))
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                cur = pool[orth].get(key)
+                if cur:
+                    cur[1] += 1
+                    cur[2] = cur[2] or bool(examples)
+                    cur[3] = cur[3] or i == 0
+                else:
+                    pool[orth][key] = [t, 1, bool(examples), i == 0]
     print(f"{name}: {count} entries read, {len(pool)} headwords kept", file=sys.stderr)
     out = {}
-    for head, items in pool.items():
-        best = {}
-        for t, i, pos in items:
-            sc = score(t, i, pos, target_ranks)
-            key = LEADING.sub("", t).lower()
-            if key not in best or sc < best[key][0]:
-                best[key] = (sc, t)
-        ranked = [t for _, t in sorted(best.values())][:MAX_SENSES]
+    for head, cands in pool.items():
+        example_tokens = [set(tokens(e)) for e in support_text[head]]
+        scored = []
+        for key, (t, entries, featured, first) in cands.items():
+            core = [x for x in tokens(t) if x not in ("der", "die", "das")]
+            support = sum(1 for ex in example_tokens if core and all(c in ex for c in core))
+            scored.append((score(t, support, entries, featured, first, target_ranks), t))
+        scored.sort()
+        good = [t for _, t in scored if usable(t)] or [t for _, t in scored]
+        ranked = []
+        for t in good:
+            low = t.lower()
+            # Skip plural/inflected duplicates of a translation already shown (time/times).
+            if any(low == r.lower() + "s" or low == r.lower() + "es" or r.lower() == low + "s" for r in ranked):
+                continue
+            ranked.append(t)
+            if len(ranked) == MAX_SENSES:
+                break
         if ranked:
             out[head] = ranked
     return out
@@ -258,7 +298,9 @@ def main():
     ap.add_argument("--de-freq")
     ap.add_argument("--en-freq")
     ap.add_argument("--lemmas")
+    ap.add_argument("--dump", default="", help="comma-separated headwords whose raw TEI entries are printed")
     args = ap.parse_args()
+    DUMP_WORDS.update(w for w in args.dump.split(",") if w)
     os.makedirs(args.out, exist_ok=True)
 
     de_ranks = read_freq("de", args.de_freq)

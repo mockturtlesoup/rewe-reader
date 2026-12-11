@@ -1,0 +1,18 @@
+name: Dictionary debug
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['tools/**', '.github/workflows/dict-debug.yml']
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: tools/cache
+          key: dict-sources-v1
+          restore-keys: dict-sources-v1-
+      - run: python3 tools/build_dictionary.py && grep -P "^(gehen|Haus|Bank|Zeit|machen|Weg|sein|haben|Hand|schnell|laufen|sagen|Frau|Kopf|stehen)\t" app/src/main/assets/dict/de-en.tsv && grep -P "^(go|house|make|time|way|run|get|hand|head|say|woman|stand|bank|light)\t" app/src/main/assets/dict/en-de.tsv
