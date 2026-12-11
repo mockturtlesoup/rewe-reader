@@ -130,6 +130,9 @@ def clean_translation(t):
     return t
 
 
+DUMP_WORDS = set()
+
+
 def parse_tei(fobj):
     """Yields (headwords, pos, [(translation, gender), ...]) per entry, in sense order."""
     for _, el in ET.iterparse(fobj, events=("end",)):
@@ -172,6 +175,8 @@ def parse_tei(fobj):
                     break
             if q:
                 trans.append((q, gen))
+        if DUMP_WORDS and DUMP_WORDS.intersection(orths):
+            print("DUMP", ET.tostring(el, encoding="unicode")[:1500].replace("\n", " "), file=sys.stderr)
         el.clear()
         if orths and trans:
             yield orths, pos, trans
@@ -258,7 +263,9 @@ def main():
     ap.add_argument("--de-freq")
     ap.add_argument("--en-freq")
     ap.add_argument("--lemmas")
+    ap.add_argument("--dump", default="", help="comma-separated headwords whose raw TEI entries are printed")
     args = ap.parse_args()
+    DUMP_WORDS.update(w for w in args.dump.split(",") if w)
     os.makedirs(args.out, exist_ok=True)
 
     de_ranks = read_freq("de", args.de_freq)
