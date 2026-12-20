@@ -24,6 +24,12 @@ Word lookups work offline straight away from the bundled dictionary. Sentence tr
 
 The reader treats Page Down / Volume Down as "next" and Page Up / Volume Up as "previous". If the Boox buttons work the wrong way round, turn on **Aa → Swap page-turn buttons**. If they do nothing, the same panel shows the last key code the app received; note it so it can be mapped.
 
+### Sync between devices
+
+Sign in with Google in the library to keep your books and reading position in a
+"REWE reader" folder in your Google Drive. See [docs/google-drive-sync.md](docs/google-drive-sync.md),
+which also has the one-time Google Cloud setup.
+
 ## Building
 
 GitHub Actions builds the APK on every push and pull request (`.github/workflows/build.yml`):

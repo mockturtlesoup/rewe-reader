@@ -6,6 +6,7 @@ import io.github.mockturtlesoup.rewereader.data.EinkMode
 import io.github.mockturtlesoup.rewereader.data.Library
 import io.github.mockturtlesoup.rewereader.data.ReaderSettings
 import io.github.mockturtlesoup.rewereader.data.SettingsStore
+import io.github.mockturtlesoup.rewereader.sync.DriveSync
 import io.github.mockturtlesoup.rewereader.translate.TranslationService
 
 class ReaderApp : Application() {
@@ -15,12 +16,15 @@ class ReaderApp : Application() {
         private set
     lateinit var translation: TranslationService
         private set
+    lateinit var sync: DriveSync
+        private set
 
     override fun onCreate() {
         super.onCreate()
         library = Library(this)
         settings = SettingsStore(this)
         translation = TranslationService(this)
+        sync = DriveSync(this, library)
     }
 
     companion object {

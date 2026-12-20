@@ -3,6 +3,7 @@ package io.github.mockturtlesoup.rewereader.ui
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mockturtlesoup.rewereader.ReaderApp
 import io.github.mockturtlesoup.rewereader.data.BookEntry
+import io.github.mockturtlesoup.rewereader.sync.AuthStep
+import io.github.mockturtlesoup.rewereader.sync.SyncState
 import io.github.mockturtlesoup.rewereader.translate.ModelState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,12 +92,33 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
             try {
                 val e = app.library.import(uri)
                 message = null
+                app.sync.syncSoon()
                 onOpen(e.id)
             } catch (ex: Exception) {
                 message = ex.message ?: "Could not add this file."
             } finally {
                 busy = false
             }
+        }
+    }
+
+    val sync by app.sync.state.collectAsState()
+    var syncMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { app.sync.syncSoon() }
+
+    fun handle(step: AuthStep, launch: (AuthStep.NeedsUser) -> Unit) {
+        when (step) {
+            AuthStep.Granted -> message = null
+            is AuthStep.NeedsUser -> launch(step)
+            is AuthStep.Failed -> message = step.message
+        }
+    }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        scope.launch { handle(app.sync.finishSignIn(r.data)) { message = "Google sign-in did not finish." } }
+    }
+    val signIn: () -> Unit = {
+        scope.launch {
+            handle(app.sync.startSignIn()) { consent.launch(IntentSenderRequest.Builder(it.intent.intentSender).build()) }
         }
     }
 
@@ -107,6 +132,8 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
             }
         }
         HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.onBackground)
+
+        SyncBar(sync, onSignIn = signIn, onSyncNow = { app.sync.syncSoon() }, onMenu = { syncMenu = true })
 
         ModelCard(model, eink, app)
 
@@ -182,14 +209,63 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
         )
     }
 
+    if (syncMenu) {
+        AlertDialog(
+            onDismissRequest = { syncMenu = false },
+            title = { Text("Google Drive sync") },
+            text = {
+                Text(
+                    "Books are kept in the \"${io.github.mockturtlesoup.rewereader.sync.DriveSync.FOLDER_NAME}\" folder in " +
+                        (sync.email ?: "your Google Drive") + ". Turning sync off keeps your books on this device and in Drive.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { syncMenu = false }) { Text("Close") } },
+            dismissButton = { TextButton(onClick = { app.sync.signOut(); syncMenu = false }) { Text("Turn off sync") } },
+        )
+    }
+
     confirmDelete?.let { b ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete this book?") },
-            text = { Text("\"${b.title}\" and its bookmarks will be removed from this device.") },
-            confirmButton = { TextButton(onClick = { app.library.delete(b.id); confirmDelete = null }) { Text("Delete") } },
+            text = {
+                Text(
+                    if (b.driveId != null && sync.enabled) "\"${b.title}\" will be removed from this device and your other devices, and moved to the trash in Google Drive."
+                    else "\"${b.title}\" and its bookmarks will be removed from this device.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    app.library.delete(b.id)?.let { app.sync.onDeleted(it) }
+                    confirmDelete = null
+                }) { Text("Delete") }
+            },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun SyncBar(s: SyncState, onSignIn: () -> Unit, onSyncNow: () -> Unit, onMenu: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val text = when {
+            !s.enabled -> "Sync books and progress with Google Drive"
+            s.needsSignIn -> "Google Drive needs you to sign in again"
+            s.running -> "Syncing with Google Drive…"
+            s.problem != null -> s.problem
+            else -> "Synced with Google Drive" + (s.email?.let { " ($it)" } ?: "")
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        when {
+            !s.enabled || s.needsSignIn -> TextButton(onClick = onSignIn) { Text("Sign in") }
+            else -> {
+                TextButton(onClick = onSyncNow, enabled = !s.running) { Text("Sync now") }
+                TextButton(onClick = onMenu) { Text("More") }
+            }
+        }
     }
 }
 
