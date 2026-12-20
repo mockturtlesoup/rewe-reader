@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -265,6 +266,20 @@ fun ReaderScreen(bookId: String, onClose: () -> Unit, setKeyHandler: (KeyHandler
 
         if (vm.controls && vm.panel == Panel.NONE) {
             Controls(vm, colors, onClose)
+        }
+
+        vm.syncOffer?.let { p ->
+            if (vm.current != null) {
+                val ago = android.text.format.DateUtils.getRelativeTimeSpanString(p.savedAt).toString().lowercase()
+                val where = p.device.ifBlank { "another device" }
+                AlertDialog(
+                    onDismissRequest = { vm.dismissSyncOffer() },
+                    title = { Text("Go to your other place?") },
+                    text = { Text("On $where you were at ${(p.fraction * 100).roundToInt()}% ($ago). Here you're further along.") },
+                    confirmButton = { TextButton(onClick = { vm.acceptSyncOffer() }) { Text("Go there") } },
+                    dismissButton = { TextButton(onClick = { vm.dismissSyncOffer() }) { Text("Stay here") } },
+                )
+            }
         }
 
         vm.popup?.let { p ->

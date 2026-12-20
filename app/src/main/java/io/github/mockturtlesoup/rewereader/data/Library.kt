@@ -33,6 +33,12 @@ data class BookEntry(
     val offset: Int,
     val bookmarks: List<Bookmark>,
     val sizeBytes: Long,
+    /** MD5 of the file, hex; matches Drive's md5Checksum, so it identifies the book on every device. */
+    val md5: String? = null,
+    /** The book's file in Google Drive, once synced. */
+    val driveId: String? = null,
+    /** When the reading position last changed on this device (0 = never). */
+    val progressAt: Long = 0,
 )
 
 /** The user's books: files in app storage plus a small JSON index. */
@@ -54,22 +60,53 @@ class Library(private val context: Context) {
         save()
     }
 
+    /** Removes the book from this device and returns what was removed. */
     @Synchronized
-    fun delete(id: String) {
-        val e = get(id) ?: return
+    fun delete(id: String): BookEntry? {
+        val e = get(id) ?: return null
         file(e).delete()
         cover(e)?.delete()
         _books.value = _books.value.filterNot { it.id == id }
         save()
+        return e
     }
 
-    /** Copies the document into app storage and reads its metadata. Returns the new entry. */
+    /** Copies the document into app storage and reads its metadata. Returns the new entry, or the existing one for the same file. */
     suspend fun import(uri: Uri): BookEntry = withContext(Dispatchers.IO) {
         val name = displayName(uri) ?: uri.lastPathSegment ?: "book"
+        val tmp = File(dir, "${UUID.randomUUID()}.tmp")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                ?: throw IllegalArgumentException("Cannot open the file")
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+        addFile(tmp, name, driveId = null)
+    }
+
+    /** A temporary file in the books folder, for downloads. */
+    fun tempFile(): File = File(dir, "${UUID.randomUUID()}.tmp")
+
+    /** Adds a downloaded file (moved into the library) that is already in Drive as [driveId]. Blocking. */
+    fun importDownloaded(tmp: File, name: String, driveId: String): BookEntry = addFile(tmp, name, driveId)
+
+    /** Fills in the MD5 of books added before sync existed. */
+    suspend fun ensureChecksums() = withContext(Dispatchers.IO) {
+        for (e in _books.value) if (e.md5 == null) {
+            val sum = try { md5(file(e)) } catch (_: Exception) { continue }
+            update(e.id) { it.copy(md5 = sum) }
+        }
+    }
+
+    private fun addFile(tmp: File, name: String, driveId: String?): BookEntry {
+        val sum = md5(tmp)
+        _books.value.firstOrNull { it.md5 == sum }?.let { existing ->
+            tmp.delete()
+            if (driveId != null && existing.driveId == null) update(existing.id) { it.copy(driveId = driveId) }
+            return get(existing.id) ?: existing
+        }
         val id = UUID.randomUUID().toString()
-        val tmp = File(dir, "$id.tmp")
-        context.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            ?: throw IllegalArgumentException("Cannot open the file")
         val isZip = tmp.inputStream().use { s -> val b = ByteArray(2); s.read(b) == 2 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte() }
         val lower = name.lowercase()
         val format = when {
@@ -80,7 +117,7 @@ class Library(private val context: Context) {
         }
         val target = File(dir, "$id.$format")
         tmp.renameTo(target)
-        try {
+        return try {
             val entry = if (format == "epub") {
                 val parser = EpubParser(target)
                 val meta = parser.readMeta()
@@ -92,12 +129,12 @@ class Library(private val context: Context) {
                         File(coverDir, coverName!!).writeBytes(bytes)
                     }
                 }
-                newEntry(id, meta.title, meta.author, format, target, coverName, meta.language)
+                newEntry(id, meta.title, meta.author, format, target, coverName, meta.language).copy(md5 = sum, driveId = driveId)
             } else {
                 val sample = TxtParser.decode(target.inputStream().use { s -> s.readNBytesCompat(30_000) })
-                newEntry(id, name.substringBeforeLast('.').replace('_', ' '), "", format, target, null, LanguageDetector.detect(sample))
+                newEntry(id, txtTitle(name), "", format, target, null, LanguageDetector.detect(sample)).copy(md5 = sum, driveId = driveId)
             }
-            synchronized(this@Library) {
+            synchronized(this) {
                 _books.value = listOf(entry) + _books.value
                 save()
             }
@@ -146,6 +183,9 @@ class Library(private val context: Context) {
                         Bookmark(b.getInt("chapter"), b.getInt("offset"), b.optString("label"), b.optLong("created"))
                     },
                     sizeBytes = o.optLong("sizeBytes"),
+                    md5 = o.optString("md5").ifEmpty { null },
+                    driveId = o.optString("driveId").ifEmpty { null },
+                    progressAt = o.optLong("progressAt"),
                 )
             }.filter { File(dir, it.fileName).exists() }
         } catch (_: Exception) {
@@ -165,13 +205,30 @@ class Library(private val context: Context) {
                     .put("id", e.id).put("title", e.title).put("author", e.author).put("format", e.format)
                     .put("fileName", e.fileName).put("coverFile", e.coverFile ?: "").put("language", e.language ?: "")
                     .put("addedAt", e.addedAt).put("lastOpened", e.lastOpened).put("progress", e.progress.toDouble())
-                    .put("chapter", e.chapter).put("offset", e.offset).put("bookmarks", bm).put("sizeBytes", e.sizeBytes),
+                    .put("chapter", e.chapter).put("offset", e.offset).put("bookmarks", bm).put("sizeBytes", e.sizeBytes)
+                    .put("md5", e.md5 ?: "").put("driveId", e.driveId ?: "").put("progressAt", e.progressAt),
             )
         }
         val tmp = File(indexFile.path + ".tmp")
         tmp.writeText(arr.toString())
         tmp.renameTo(indexFile)
     }
+}
+
+/** The title of a TXT book is its file name. Sync uploads TXT books as "<title>.txt", so it survives the trip. */
+private fun txtTitle(name: String) = name.substringBeforeLast('.').replace('_', ' ')
+
+fun md5(file: File): String {
+    val digest = java.security.MessageDigest.getInstance("MD5")
+    file.inputStream().use { s ->
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = s.read(buf)
+            if (n < 0) break
+            digest.update(buf, 0, n)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {

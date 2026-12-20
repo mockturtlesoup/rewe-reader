@@ -17,16 +17,21 @@ import io.github.mockturtlesoup.rewereader.ReaderApp
 import io.github.mockturtlesoup.rewereader.core.book.Book
 import io.github.mockturtlesoup.rewereader.core.book.EpubParser
 import io.github.mockturtlesoup.rewereader.core.book.TxtParser
+import io.github.mockturtlesoup.rewereader.core.sync.Position
+import io.github.mockturtlesoup.rewereader.core.sync.ProgressDecision
+import io.github.mockturtlesoup.rewereader.core.sync.ProgressMerge
 import io.github.mockturtlesoup.rewereader.core.text.Words
 import io.github.mockturtlesoup.rewereader.data.Bookmark
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.math.max
 import kotlin.math.min
@@ -46,6 +51,7 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
     private val app = application as ReaderApp
     private val library = app.library
     private val translation = app.translation
+    private val sync = app.sync
 
     var book by mutableStateOf<Book?>(null); private set
     var error by mutableStateOf<String?>(null); private set
@@ -62,6 +68,8 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
     var panel by mutableStateOf(Panel.NONE)
     var popup by mutableStateOf<PopupState?>(null); private set
     var jumpBack by mutableStateOf<JumpBack?>(null); private set
+    /** Another device saved a different place more recently, behind this one: ask whether to go there. */
+    var syncOffer by mutableStateOf<Position?>(null); private set
     /** Incremented to ask the screen for a full e-ink refresh. */
     var refreshRequests by mutableIntStateOf(0); private set
 
@@ -99,9 +107,16 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
             library.update(bookId) { it.copy(lastOpened = System.currentTimeMillis()) }
             viewModelScope.launch {
                 try {
+                    // Look up the position saved by other devices while the book is parsed; don't wait long for it.
+                    val remote = async { if (sync.enabled) withTimeoutOrNull(REMOTE_WAIT_MS) { sync.remotePosition(bookId) } else null }
                     val b = withContext(Dispatchers.IO) {
                         val f = library.file(e)
                         if (e.format == "epub") EpubParser(f).parse() else TxtParser.parse(f).copy(title = e.title)
+                    }
+                    when (val d = ProgressMerge.decide(sync.localPosition(e), remote.await())) {
+                        is ProgressDecision.TakeRemote -> { pendingChapter = d.remote.chapter; pendingOffset = d.remote.offset }
+                        is ProgressDecision.Ask -> syncOffer = d.remote
+                        is ProgressDecision.KeepLocal -> Unit
                     }
                     pendingChapter = pendingChapter.coerceIn(0, b.chapters.lastIndex)
                     pageCounts = List(b.chapters.size) { null }
@@ -312,7 +327,33 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
         val b = book ?: return
         val progress = if (total != null && gp != null && total > 0) (gp + 1f) / total
         else (chapter + (page + 1f) / max(1, cur.pages.size)) / b.chapters.size
-        library.update(bookId) { it.copy(chapter = chapter, offset = off, progress = progress.coerceIn(0f, 1f), lastOpened = System.currentTimeMillis()) }
+        val prev = library.get(bookId)
+        val moved = prev == null || prev.chapter != chapter || prev.offset != off
+        val now = System.currentTimeMillis()
+        library.update(bookId) {
+            it.copy(chapter = chapter, offset = off, progress = progress.coerceIn(0f, 1f), lastOpened = now, progressAt = if (moved) now else it.progressAt)
+        }
+        if (moved) sync.pushPositionSoon(bookId)
+    }
+
+    /** Go to the place offered by another device; the jump-back chip returns here. */
+    fun acceptSyncOffer() {
+        val p = syncOffer ?: return
+        syncOffer = null
+        goTo(p.chapter.coerceIn(0, (book?.chapters?.lastIndex ?: 0).coerceAtLeast(0)), p.offset)
+    }
+
+    fun dismissSyncOffer() {
+        syncOffer = null
+        // Make this device's place the newest, so other devices take it.
+        val now = System.currentTimeMillis()
+        library.update(bookId) { it.copy(progressAt = now) }
+        sync.pushPositionNow(bookId)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        sync.pushPositionNow(bookId)
     }
 
     // ---- Bookmarks ----
@@ -451,6 +492,10 @@ class ReaderViewModel(application: Application, val bookId: String) : AndroidVie
     fun openSearchHit(h: SearchHit) {
         goTo(h.chapter, h.offset)
         searchMark = Triple(h.chapter, h.offset, h.offset + h.length)
+    }
+
+    companion object {
+        private const val REMOTE_WAIT_MS = 3_000L
     }
 
     class Factory(private val app: Application, private val bookId: String) : ViewModelProvider.Factory {
